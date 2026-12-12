@@ -1,7 +1,7 @@
 [project]
 name = "vision-flow"
 version = "0.1.0"
-description = "Add your description here"
+description = "VisionFlow AI Video Processing Backend Pipeline"
 readme = "README.md"
 authors = [
     { name = "Omar Hamdy", email = "omarhamdyi.ai@gmail.com" }
@@ -9,9 +9,5 @@ authors = [
 requires-python = ">=3.14"
 dependencies = []
 
-[project.scripts]
-vision-flow = "vision_flow:main"
-
-[build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
