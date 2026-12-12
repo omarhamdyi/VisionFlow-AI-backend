@@ -10,3 +10,4 @@ wheels/
 .venv
 
 samples/error_report.log
+storage/
