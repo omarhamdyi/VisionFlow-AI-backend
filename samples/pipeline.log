@@ -1,0 +1,6 @@
+2026-12-09 10:01:02 | INFO | api | Received upload request job_id=vf-101
+2026-12-09 10:01:05 | WARNING | worker | 4K frame downscaled to 640x480
+2026-12-09 10:02:10 | ERROR | api | ValidationError 422: unsupported codec
+2026-12-09 10:02:46 | ERROR | worker | FFmpeg failed to open RTSP stream
+2026-12-09 10:03:00 | WARNING | redis | Cache miss for job_id=vf-101
+2026-12-09 10:03:15 | ERROR | postgres | Connection reset by peer
