@@ -11,3 +11,4 @@ wheels/
 
 samples/error_report.log
 storage/
+.env
