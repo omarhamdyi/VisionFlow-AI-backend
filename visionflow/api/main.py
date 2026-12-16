@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import logging
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from visionflow.api.schemas import (
     JobCreate,
@@ -12,16 +14,18 @@ from visionflow.api.schemas import (
     JobStatus,
     JobUpdate,
 )
+from visionflow.core.logging import setup_logging
+from visionflow.db.models import Job
+from visionflow.db.session import get_db
+
+setup_logging()
+logger = logging.getLogger("api")
 
 app = FastAPI(
     title="VisionFlow API",
     description="AI Video Processing Backend Pipeline",
     version="0.1.0",
 )
-
-# Temporary in-memory store (will be replaced by PostgreSQL in the next step)
-_jobs_db: dict[int, JobResponse] = {}
-_next_id = 1
 
 
 @app.get("/health", tags=["Health"])
@@ -36,19 +40,18 @@ def health_check() -> dict[str, str]:
     status_code=status.HTTP_201_CREATED,
     tags=["Jobs"],
 )
-def create_job(payload: JobCreate) -> JobResponse:
+def create_job(payload: JobCreate, db: Session = Depends(get_db)) -> Job:
     """Create a new video processing job with initial status `pending`."""
-    global _next_id
-    job = JobResponse(
-        id=_next_id,
+    job = Job(
         title=payload.title,
         video_source=payload.video_source,
         description=payload.description,
-        status=JobStatus.PENDING,
-        created_at=datetime.now(timezone.utc),
+        status=JobStatus.PENDING.value,
     )
-    _jobs_db[_next_id] = job
-    _next_id += 1
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    logger.info("Created job id=%s title=%r", job.id, job.title)
     return job
 
 
@@ -58,25 +61,34 @@ def list_jobs(
     offset: int = Query(default=0, ge=0),
     job_status: JobStatus | None = Query(default=None, alias="status"),
     sort: Literal["asc", "desc"] = Query(default="desc"),
+    db: Session = Depends(get_db),
 ) -> JobListResponse:
     """List jobs with pagination, optional status filtering, and created_at sorting."""
-    jobs = list(_jobs_db.values())
-
+    filters = []
     if job_status is not None:
-        jobs = [job for job in jobs if job.status == job_status]
+        filters.append(Job.status == job_status.value)
 
-    jobs.sort(key=lambda job: job.created_at, reverse=(sort == "desc"))
-    total = len(jobs)
-    paginated = jobs[offset : offset + limit]
+    count_stmt = select(func.count(Job.id)).where(*filters)
+    total = db.scalar(count_stmt) or 0
 
-    return JobListResponse(total=total, limit=limit, offset=offset, items=paginated)
+    order_col = Job.created_at.desc() if sort == "desc" else Job.created_at.asc()
+    stmt = select(Job).where(*filters).order_by(order_col).offset(offset).limit(limit)
+    items = list(db.scalars(stmt).all())
+
+    return JobListResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[JobResponse.model_validate(item) for item in items],
+    )
 
 
 @app.get("/api/v1/jobs/{job_id}", response_model=JobResponse, tags=["Jobs"])
-def get_job(job_id: int) -> JobResponse:
+def get_job(job_id: int, db: Session = Depends(get_db)) -> Job:
     """Retrieve a single job by its ID."""
-    job = _jobs_db.get(job_id)
+    job = db.get(Job, job_id)
     if job is None:
+        logger.warning("Job not found id=%s", job_id)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Job with id={job_id} not found",
@@ -85,19 +97,26 @@ def get_job(job_id: int) -> JobResponse:
 
 
 @app.patch("/api/v1/jobs/{job_id}", response_model=JobResponse, tags=["Jobs"])
-def update_job(job_id: int, payload: JobUpdate) -> JobResponse:
+def update_job(job_id: int, payload: JobUpdate, db: Session = Depends(get_db)) -> Job:
     """Partially update fields of an existing job."""
-    existing = _jobs_db.get(job_id)
-    if existing is None:
+    job = db.get(Job, job_id)
+    if job is None:
+        logger.warning("Cannot update missing job id=%s", job_id)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Job with id={job_id} not found",
         )
 
     updates = payload.model_dump(exclude_unset=True)
-    updated = existing.model_copy(update=updates)
-    _jobs_db[job_id] = updated
-    return updated
+    for field, value in updates.items():
+        if isinstance(value, JobStatus):
+            value = value.value
+        setattr(job, field, value)
+
+    db.commit()
+    db.refresh(job)
+    logger.info("Updated job id=%s fields=%s", job.id, list(updates.keys()))
+    return job
 
 
 @app.delete(
@@ -105,11 +124,16 @@ def update_job(job_id: int, payload: JobUpdate) -> JobResponse:
     status_code=status.HTTP_204_NO_CONTENT,
     tags=["Jobs"],
 )
-def delete_job(job_id: int) -> None:
+def delete_job(job_id: int, db: Session = Depends(get_db)) -> None:
     """Delete a job by its ID."""
-    if job_id not in _jobs_db:
+    job = db.get(Job, job_id)
+    if job is None:
+        logger.warning("Cannot delete missing job id=%s", job_id)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Job with id={job_id} not found",
         )
-    del _jobs_db[job_id]
+
+    db.delete(job)
+    db.commit()
+    logger.info("Deleted job id=%s", job_id)
