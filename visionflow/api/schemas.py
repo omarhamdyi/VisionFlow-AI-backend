@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobStatus(str, Enum):
@@ -41,6 +41,8 @@ class JobResponse(BaseModel):
     description: str | None = None
     status: JobStatus
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class JobListResponse(BaseModel):
