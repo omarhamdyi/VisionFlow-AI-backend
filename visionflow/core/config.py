@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Runtime settings for VisionFlow services."""
 
-    database_url: str = "postgresql+psycopg://visionflow:visionflow@localhost:5432/visionflow"
+    database_url: str = "postgresql+psycopg://visionflow:visionflow@localhost:5433/visionflow"
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(
